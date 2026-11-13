@@ -1,0 +1,39 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Ollama Network Lock",
+        "description": "Connect to ollama-lock-api on the machine that runs Ollama. The installer prints the token.",
+        "data": {
+          "host": "Host",
+          "port": "Port",
+          "token": "Token",
+          "unlock_minutes": "Minutes before the lock closes again"
+        }
+      }
+    },
+    "error": {
+      "cannot_connect": "Could not reach ollama-lock-api.",
+      "invalid_auth": "The token was not accepted."
+    },
+    "abort": {
+      "already_configured": "This lock is already set up."
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "data": {
+          "unlock_minutes": "Minutes before the lock closes again"
+        }
+      }
+    }
+  },
+  "entity": {
+    "switch": {
+      "network_lock": {
+        "name": "Network lock"
+      }
+    }
+  }
+}

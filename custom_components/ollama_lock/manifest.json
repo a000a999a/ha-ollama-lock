@@ -1,0 +1,12 @@
+{
+  "domain": "ollama_lock",
+  "name": "Ollama Network Lock",
+  "codeowners": ["@a000a999a"],
+  "config_flow": true,
+  "documentation": "https://github.com/a000a999a/ha-ollama-lock",
+  "integration_type": "service",
+  "iot_class": "local_polling",
+  "issue_tracker": "https://github.com/a000a999a/ha-ollama-lock/issues",
+  "requirements": [],
+  "version": "0.1.0"
+}

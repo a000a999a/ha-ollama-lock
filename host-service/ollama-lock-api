@@ -1,0 +1,144 @@
+#!/usr/bin/env python3
+"""Toggle the systemd network lock of the Ollama service over a small local HTTP API.
+
+GET  /status            -> {"status": "locked"|"unlocked", "relock_at": epoch|null}
+POST /lock              -> apply the lock now
+POST /unlock?minutes=N  -> lift the lock, re-apply it automatically after N minutes
+
+Every request needs "Authorization: Bearer <token>" (token file, see TOKEN_FILE).
+"""
+import hmac
+import json
+import os
+import subprocess
+import threading
+import time
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from urllib.parse import parse_qs, urlparse
+
+UNIT = os.environ.get("OLLAMA_LOCK_UNIT", "ollama.service")
+LOCK_CONF = f"/etc/systemd/system/{UNIT}.d/network-lock.conf"
+LOCK_DISABLED = LOCK_CONF + ".disabled"
+TOKEN_FILE = os.environ.get("OLLAMA_LOCK_TOKEN_FILE", "/etc/ollama-lock-api/token")
+BIND = os.environ.get("OLLAMA_LOCK_BIND", "127.0.0.1")
+PORT = int(os.environ.get("OLLAMA_LOCK_PORT", "19877"))
+DEFAULT_MINUTES = 15
+MAX_MINUTES = 120
+
+_mutex = threading.Lock()
+_timer = None
+_relock_at = None
+
+with open(TOKEN_FILE, encoding="utf-8") as fh:
+    TOKEN = fh.read().strip()
+if not TOKEN:
+    raise SystemExit(f"{TOKEN_FILE} is empty")
+
+
+def is_locked():
+    """Ask systemd what is enforced, instead of trusting that a file exists."""
+    out = subprocess.run(
+        ["systemctl", "show", UNIT, "--property=IPAddressDeny", "--value"],
+        capture_output=True, text=True, check=False,
+    ).stdout.strip()
+    return bool(out)
+
+
+def _reload_and_restart():
+    subprocess.run(["systemctl", "daemon-reload"], check=True)
+    subprocess.run(["systemctl", "restart", UNIT], check=True)
+
+
+def _cancel_timer():
+    global _timer, _relock_at
+    if _timer is not None:
+        _timer.cancel()
+    _timer = None
+    _relock_at = None
+
+
+def lock():
+    with _mutex:
+        _cancel_timer()
+        if os.path.exists(LOCK_DISABLED):
+            os.replace(LOCK_DISABLED, LOCK_CONF)
+        elif not os.path.exists(LOCK_CONF):
+            raise RuntimeError(f"{LOCK_CONF} is missing, run install.sh")
+        _reload_and_restart()
+        if not is_locked():
+            raise RuntimeError("systemd does not report the lock as active")
+
+
+def unlock(minutes):
+    global _timer, _relock_at
+    with _mutex:
+        _cancel_timer()
+        if os.path.exists(LOCK_CONF):
+            os.replace(LOCK_CONF, LOCK_DISABLED)
+        _reload_and_restart()
+        _relock_at = int(time.time() + minutes * 60)
+        _timer = threading.Timer(minutes * 60, _timed_relock)
+        _timer.daemon = True
+        _timer.start()
+
+
+def _timed_relock():
+    try:
+        lock()
+    except Exception as err:  # keep the service alive, the error is in the journal
+        print(f"automatic re-lock failed: {err}", flush=True)
+
+
+class Handler(BaseHTTPRequestHandler):
+    def _send(self, code, payload):
+        body = json.dumps(payload).encode()
+        self.send_response(code)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def _authorized(self):
+        given = self.headers.get("Authorization", "")
+        return hmac.compare_digest(given.encode(), f"Bearer {TOKEN}".encode())
+
+    def _state(self):
+        return {"status": "locked" if is_locked() else "unlocked", "relock_at": _relock_at}
+
+    def do_GET(self):
+        if not self._authorized():
+            return self._send(401, {"error": "unauthorized"})
+        if urlparse(self.path).path != "/status":
+            return self._send(404, {"error": "not found"})
+        self._send(200, self._state())
+
+    def do_POST(self):
+        if not self._authorized():
+            return self._send(401, {"error": "unauthorized"})
+        url = urlparse(self.path)
+        try:
+            if url.path == "/lock":
+                lock()
+            elif url.path == "/unlock":
+                raw = parse_qs(url.query).get("minutes", [str(DEFAULT_MINUTES)])[0]
+                minutes = int(raw)
+                if not 1 <= minutes <= MAX_MINUTES:
+                    return self._send(400, {"error": f"minutes must be 1..{MAX_MINUTES}"})
+                unlock(minutes)
+            else:
+                return self._send(404, {"error": "not found"})
+        except ValueError:
+            return self._send(400, {"error": "minutes must be a number"})
+        except Exception as err:
+            return self._send(500, {"error": str(err)})
+        self._send(200, self._state())
+
+    def log_message(self, *args):
+        pass
+
+
+if __name__ == "__main__":
+    # A lock left open by a crash or reboot is closed again on start.
+    if os.path.exists(LOCK_DISABLED):
+        _timed_relock()
+    ThreadingHTTPServer((BIND, PORT), Handler).serve_forever()
