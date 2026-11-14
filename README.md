@@ -3,10 +3,37 @@
 Keeps a local [Ollama](https://ollama.com) server off the internet, and gives you a
 Home Assistant switch to open it for a few minutes when you want to download a model.
 
-Local models are often used for private material: documents, photos, messages. The
-model files cannot send anything anywhere, but the Ollama program that runs them is
-an ordinary program with internet access. This project takes that access away at the
-operating system level, so it does not depend on trusting Ollama or its settings.
+## Why this exists
+
+Local AI models are increasingly used for private material: tax documents, medical
+records, photos, messages. If you are running Ollama for this kind of work, it is
+worth understanding exactly what can and cannot leak, and why.
+
+**The model files cannot send your data anywhere.** A model such as Qwen or Gemma is
+a file of numbers — weights. When it runs, it performs matrix multiplications on your
+input and produces an output. It has no ability to open a network connection. The fact
+that a model was made by a company in another country is irrelevant to this: the file
+runs entirely on your machine, and the company receives nothing when it does.
+
+**Ollama is a different matter.** Ollama is an ordinary program, written in Go, that
+loads and runs those model files. As an ordinary program it has normal internet access.
+It does not, by design, transmit your prompts or documents to external servers. But
+that is a statement about its current behaviour and intentions — not something the
+operating system enforces.
+
+**This project enforces it at the OS level.** A systemd drop-in sets `IPAddressDeny=any`
+on `ollama.service`. The Linux kernel applies this to every process of the service via
+eBPF/cgroups. Ollama cannot open a connection to any address outside the allowlist,
+regardless of what it tries to do or what a future version might do. The protection
+does not depend on trusting Ollama.
+
+A Home Assistant switch opens the lock for a configurable time window (default 15
+minutes) when you need to download a new model. The timer runs in the host service,
+not in Home Assistant, so the lock closes again even if Home Assistant goes down. If
+the machine reboots during the window, the lock is closed on start.
+
+**During download mode, Ollama has normal internet access. Do not process private
+material while the switch is off.**
 
 ## How it works
 
@@ -24,10 +51,6 @@ Linux kernel enforces this for every process of the service. A small service,
 |---|---|
 | On (normal) | Ollama can reach only the machine itself and private networks |
 | Off | Download mode: Ollama can reach the internet |
-
-Download mode ends by itself. The timer runs in `ollama-lock-api`, not in Home
-Assistant, so the lock closes again even if Home Assistant is down. If the machine
-reboots or the service restarts during download mode, the lock is closed on start.
 
 ## Requirements
 
