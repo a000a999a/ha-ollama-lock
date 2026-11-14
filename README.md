@@ -142,3 +142,45 @@ sudo rm -r /etc/ollama-lock-api
 To remove the lock itself, also delete
 `/etc/systemd/system/ollama.service.d/network-lock.conf`, then run
 `sudo systemctl daemon-reload && sudo systemctl restart ollama`.
+
+## What Ollama can and cannot reach when locked
+
+This is what the kernel enforces when the switch is on.
+
+### Allowed (by default)
+
+| Network | What it covers |
+|---|---|
+| `127.0.0.0/8` and `::1/128` | The machine itself — your apps and tools talking to Ollama locally |
+| `10.0.0.0/8` | Private networks in the 10.x range |
+| `172.16.0.0/12` | Private networks in the 172.16–172.31 range (includes Docker bridge networks) |
+| `192.168.0.0/16` | Home and office networks in the 192.168.x range |
+| `100.64.0.0/10` | Tailscale (the shared address space that Tailscale uses) |
+
+These are the defaults from the installer. To use a narrower set, pass `ALLOW_NETS`
+when you run `install.sh` (see Install above).
+
+### Blocked
+
+Everything else — which in practice means the entire public internet, including:
+
+- Ollama own registry (registry.ollama.ai) and update servers
+- The servers of whoever made the model (Alibaba for Qwen, Google for Gemma, Meta for Llama, etc.)
+- Any telemetry or analytics endpoint
+- Cloud APIs and anything else with a public IP address
+
+This is enforced by the Linux kernel at the cgroup level (eBPF). Ollama cannot open
+a connection to a blocked address regardless of what it tries to do or what a future
+version might add. It is not a firewall rule that software can disable; it is part of
+how the service process is defined.
+
+The installer verifies this by running a real outbound connection attempt under the
+same rules and checking that it fails before finishing.
+
+### During download mode (switch off)
+
+The lock drop-in is renamed and Ollama is restarted without it. For the duration of
+the timer Ollama has the same internet access as any other program on the machine.
+The timer runs in ollama-lock-api, not in Home Assistant, so it closes again even
+if Home Assistant is down. Do not send private material to Ollama while the switch is
+off.
