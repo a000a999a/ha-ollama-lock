@@ -1,39 +1,65 @@
 # Ollama Network Lock for Home Assistant
 
 Keeps a local [Ollama](https://ollama.com) server off the internet, and gives you a
-Home Assistant switch to open it for a few minutes when you want to download a model.
+Home Assistant switch to open it briefly when you want to download a new model.
 
 ## Why this exists
 
-Local AI models are increasingly used for private material: tax documents, medical
-records, photos, messages. If you are running Ollama for this kind of work, it is
-worth understanding exactly what can and cannot leak, and why.
+People increasingly run local AI models on private material: tax documents, medical
+records, photos, personal messages. If you use Ollama for this kind of work, it is
+worth being precise about what the actual risk is, because the common fear and the
+real risk are not the same thing.
 
-**The model files cannot send your data anywhere.** A model such as Qwen or Gemma is
-a file of numbers — weights. When it runs, it performs matrix multiplications on your
-input and produces an output. It has no ability to open a network connection. The fact
-that a model was made by a company in another country is irrelevant to this: the file
-runs entirely on your machine, and the company receives nothing when it does.
+### The fear vs the real risk
 
-**Ollama is a different matter.** Ollama is an ordinary program, written in Go, that
-loads and runs those model files. As an ordinary program it has normal internet access.
-It does not, by design, transmit your prompts or documents to external servers. But
-that is a statement about its current behaviour and intentions — not something the
-operating system enforces.
+**The common fear:** a model made by Alibaba or Google is secretly sending your
+documents back to their servers.
 
-**This project enforces it at the OS level.** A systemd drop-in sets `IPAddressDeny=any`
-on `ollama.service`. The Linux kernel applies this to every process of the service via
-eBPF/cgroups. Ollama cannot open a connection to any address outside the allowlist,
-regardless of what it tries to do or what a future version might do. The protection
-does not depend on trusting Ollama.
+**Why that specific fear is unlikely:** open-weight models like Qwen or Gemma are
+files of numbers, called weights. When Ollama loads one and runs it, the model
+performs matrix multiplications on your input and returns a response. It has no code
+that opens network connections. The company that trained the model receives nothing
+when you run it locally. This is fundamentally different from using a cloud API, where
+every prompt does go to their servers.
 
-A Home Assistant switch opens the lock for a configurable time window (default 15
-minutes) when you need to download a new model. The timer runs in the host service,
-not in Home Assistant, so the lock closes again even if Home Assistant goes down. If
-the machine reboots during the window, the lock is closed on start.
+**The real risk is different:** Ollama is an ordinary program written in Go. As an
+ordinary program it has normal internet access. It does not, by design, send your
+prompts to external servers, but that is a statement about its current behaviour and
+intentions, not something the operating system enforces. Software behaviour can change
+in updates. Programs can be compromised in supply chain attacks (the xz/liblzma
+incident in 2024 came within one step of doing exactly this to SSH on Linux). Ollama
+previously added telemetry and removed it after community pushback, which shows that
+what a program does on the network is not permanently fixed.
 
-**During download mode, Ollama has normal internet access. Do not process private
-material while the switch is off.**
+**What people sometimes confuse this with:** the concern about local AI sending data
+outside often comes from two real but different incidents.
+
+The first is DeepSeek. Users ran DeepSeek through its cloud API service thinking it
+was local, and their prompts went to servers in China. That is a cloud-API problem.
+Running the same model weights locally through Ollama is a completely different thing.
+
+The second is AI agents with tools. Research has shown that AI coding agents given
+shell access or web browsing can be manipulated through crafted inputs to call external
+APIs or exfiltrate data. This is real, but it is a property of agentic tool use, not
+of a plain Ollama inference API that just returns text.
+
+### What this project does
+
+It moves the guarantee from "Ollama promises not to" to "the kernel prevents it".
+
+A systemd drop-in sets IPAddressDeny=any on ollama.service. The Linux kernel enforces
+this for every process of the service via eBPF/cgroups. Ollama cannot open a
+connection to any address outside the allowlist regardless of what it tries to do,
+what a future version might add, or whether it is compromised. The installer verifies
+this with a real outbound connection attempt under the same rules.
+
+A Home Assistant switch opens the lock for a configurable window (default 15 minutes)
+when you need to pull a new model. The timer runs in the host service, not in Home
+Assistant, so it closes again even if Home Assistant goes down. If the machine reboots
+during the window, the lock is applied on start.
+
+During download mode Ollama has normal internet access. Do not send private material
+to Ollama while the switch is off.
 
 ## How it works
 
